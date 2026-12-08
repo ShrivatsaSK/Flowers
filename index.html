@@ -2,15 +2,52 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lily Point-Lines</title>
+<meta name="claude:search" content="An interactive 3D flower made of thousands of glowing points and fine hair-lines: a bouquet of crimson lilies with a bud and a wilting bloom on a black background. Drag to rotate, scroll or pinch to zoom, move the pointer to part the petals, click for a ripple, switch the colours, adjust the breeze and replay the bloom. Similar to generative particle art or a botanical sketch.">
 <style>
-  html,body{margin:0;height:100%;background:#000;overflow:hidden}
-  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  :root{--fg:#f3e9ee;--mut:#b9a9b1;--glass:rgba(22,12,18,.58);--line:rgba(255,255,255,.14);--ac:#e8a000;color-scheme:dark}
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font:13px system-ui,-apple-system,Segoe UI,sans-serif;color:var(--fg)}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+  canvas:active{cursor:grabbing}
+  #ui{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px 14px;
+    max-width:calc(100% - 24px);padding:8px 14px;background:var(--glass);border:1px solid var(--line);border-radius:22px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  #sw{display:flex;gap:8px}
+  #sw button{width:30px;height:30px;padding:0;border-radius:50%;border:2px solid transparent;background:var(--c);cursor:pointer;box-shadow:0 0 0 1px var(--line)}
+  #sw button[aria-pressed=true]{border-color:#fff}
+  label{display:flex;align-items:center;gap:8px;color:var(--mut)}
+  input[type=range]{width:90px;accent-color:var(--ac)}
+  .b{font:inherit;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:999px;padding:7px 13px;min-height:34px;cursor:pointer}
+  .b:hover,.b[aria-pressed=true]{background:rgba(255,255,255,.12)}
+  #hint{position:fixed;left:0;right:0;top:calc(84px + env(safe-area-inset-top,0px));text-align:center;color:var(--mut);letter-spacing:.04em;pointer-events:none;transition:opacity 1.2s}
+  #hint.off{opacity:0}
+  #ded{position:fixed;left:0;right:0;top:calc(12px + env(safe-area-inset-top,0px));margin:0;text-align:center;pointer-events:none;font:400 clamp(34px,7vw,64px)/1.15 'Pacifico','Dancing Script','Segoe Script','Brush Script MT',cursive;color:#fff;
+    text-shadow:0 0 10px rgba(255,255,255,.5),0 0 28px rgba(255,205,225,.35),0 2px 6px rgba(0,0,0,.5);animation:bob 4s ease-in-out infinite}
+  #ded .h{display:inline-block;color:#ff5c8a;font-size:.5em;vertical-align:middle;margin:0 .4em;animation:beat 1.6s ease-in-out infinite}
+  #ded .h+.h,#ded span:last-child{animation-delay:.4s}
+  @keyframes bob{50%{transform:translateY(5px)}}
+  @keyframes beat{0%,100%{transform:scale(1)}15%{transform:scale(1.3)}30%{transform:scale(1)}45%{transform:scale(1.2)}}
+  .fl{position:fixed;bottom:-30px;color:#ff7aa5;opacity:0;pointer-events:none;animation:rise linear infinite}
+  @keyframes rise{0%{transform:translateY(0) scale(.6);opacity:0}15%{opacity:.7}100%{transform:translateY(-105vh) translateX(var(--dx)) scale(1.1);opacity:0}}
+  @media(prefers-reduced-motion:reduce){#ded,#ded .h,.fl{animation:none}}
 </style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pacifico&display=swap">
 </head>
 <body>
 <canvas id="gl"></canvas>
+<h1 id="ded">For pillu</h1>
+<div id="hint">Drag to rotate · scroll or pinch to zoom · move or click to play</div>
+<div id="ui" role="toolbar" aria-label="Flower controls">
+  <div id="sw">
+    <button style="--c:#d1123f" data-h="0" aria-label="Crimson" aria-pressed="true"></button>
+    <button style="--c:#f08a24" data-h="0.75" aria-label="Sunset" aria-pressed="false"></button>
+    <button style="--c:#9b3fd0" data-h="-0.95" aria-label="Violet" aria-pressed="false"></button>
+    <button style="--c:#2f7fe0" data-h="-1.9" aria-label="Azure" aria-pressed="false"></button>
+  </div>
+  <label>Breeze <input id="br" type="range" min="0" max="2" step="0.05" value="1" aria-label="Breeze strength"></label>
+  <button class="b" id="spin" aria-pressed="false">Spin</button>
+  <button class="b" id="bloom">Replay bloom</button>
+</div>
 <script>
 
 const TAU = Math.PI * 2;
@@ -27,8 +64,8 @@ const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const LIGHT = norm([-0.35, 0.55, 0.78]);
 
-const PTS = [], HAIR = [], CONN = [];
-const surfSamples = [];               
+const PTS = [], HAIR = [], CONN = [], MOTE = [];
+const surfSamples = [];
 function put(arr, p, c, v, seed, flag) { arr.push(p[0], p[1], p[2], c[0], c[1], c[2], v[0], v[1], v[2], seed, flag); }
 
 function frame(center, axis) {
@@ -61,7 +98,7 @@ function petalSurface(o) {
       + o.ruf * Math.sin(uc * o.fr + o.ph + v * 1.3) * v * v * smooth(0.15, 0.6, uc)
       + o.ruf * 0.5 * Math.sin(uc * o.fr * 2.3 + o.ph * 2 - v * 2.0) * Math.abs(v) * v * v * uc
       - 0.10 * Math.exp(-(v * v) / 0.02));
-    const sv = v * w;                      // across
+    const sv = v * w;
     const sideAmt = sv * ct - off * st, nAmt = sv * st + off * ct;
     const rad = rr + nr * nAmt, zloc = zz + nz * nAmt, tang = sideAmt + o.bend * uc * uc * o.L;
     return [ca * rad - sa * tang, sa * rad + ca * tang, zloc];
@@ -115,7 +152,7 @@ function addPetal(fr, o, mode, nPts, nHair) {
     }
     const diff = Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
     let sh = (0.36 + 0.8 * diff) * (0.55 + 0.45 * smooth(0, 0.3, u)) * (0.84 + 0.3 * rand());
-    if (rand() < 0.04) sh *= 1.5;                     // sparkle grains
+    if (rand() < 0.04) sh *= 1.5;
     c = [Math.min(1, c[0] * sh), Math.min(1, c[1] * sh), Math.min(1, c[2] * sh)];
     put(PTS, W, c, [0, 0, 0], rand(), 0);
     if (i % 14 === 0) surfSamples.push(W);
@@ -160,7 +197,7 @@ function addStamens(fr, L) {
     }
     const tip = at(1), t0 = at(0.96), ax = norm([tip[0] - t0[0], tip[1] - t0[1], tip[2] - t0[2]]);
     const side = norm(cross(ax, [ca, sa, 0.3]));
-    for (let k = 0; k < (pist ? 160 : 420); k++) {     // anther / stigma
+    for (let k = 0; k < (pist ? 160 : 420); k++) {
       const s = rnd(-1, 1), th = rnd(0, TAU), rr = (pist ? 0.022 : 0.02) * L * Math.sqrt(1 - s * s);
       const along = pist ? ax : side, o2 = cross(along, pist ? side : ax), hl = (pist ? 0.02 : 0.075) * L;
       const p = [0, 1, 2].map(q => tip[q] + along[q] * s * hl + (o2[q] * Math.cos(th) + (pist ? side[q] : ax[q]) * Math.sin(th)) * rr);
@@ -252,44 +289,86 @@ function buildScene() {
     put(CONN, [b[0], b[1], z], col, [0, 0, 0], rand(), 0);
     made++;
   }
+  // drifting pollen motes
+  for (let i = 0; i < 1400; i++)
+    put(MOTE, [rnd(-2.3, 2.3), rnd(-2.8, 2.8), rnd(-1.3, 1.3)], mix3([1, 0.86, 0.55], [1, 0.95, 0.9], rand()), [0, 0, 0], rand(), 0);
 }
 buildScene();
 
 const VS = `
 attribute vec3 aPos, aCol, aVec; attribute vec2 aSF;
-uniform mat3 uR; uniform float uT, uF, uAsp, uPs, uAlpha, uBias, uHair;
-varying vec4 vC;
+uniform mat3 uR;
+uniform float uT, uTB, uF, uAsp, uPs, uAlpha, uBias, uHair, uMote, uBreeze, uGrow, uHue, uRep, uWind;
+uniform vec2 uPtr, uVel; uniform vec3 uRip;
+varying vec4 vC; varying float vM;
 vec3 flow(vec3 p, float t){
   return vec3(
     sin(p.y*1.9 + t*0.55) + 0.6*sin(p.z*3.1 + p.x*1.3 + t*0.37),
     sin(p.x*2.2 + t*0.47 + 1.7) + 0.6*sin(p.z*2.7 - t*0.41 + p.y*0.9),
     sin(p.x*2.9 + p.y*1.1 + t*0.43) + 0.6*sin(p.y*2.5 - t*0.52));
 }
+vec3 hue(vec3 c, float a){
+  vec3 k = vec3(0.57735);
+  return clamp(c*cos(a) + cross(k,c)*sin(a) + k*dot(k,c)*(1.0-cos(a)), 0.0, 1.0);
+}
 void main(){
-  float s = aSF.x, tip = aSF.y;
+  float s = aSF.x, tip = aSF.y, al = uAlpha;
   vec3 p = aPos;
-  p += 0.045 * flow(p, uT);                                   // slow breathing wobble
-  p += 0.012 * flow(p*3.7 + 4.0, uT*1.9);                     // finer ripple over the surface
-  p += 0.0035 * vec3(sin(uT*2.3 + s*90.0), cos(uT*2.9 + s*70.0), sin(uT*1.7 + s*50.0));  // grain shimmer
-  vec3 hv = aVec * uHair * (0.7 + 0.5*sin(uT*1.4 + s*40.0));
-  hv += length(aVec) * 0.4 * vec3(sin(uT*2.1 + s*61.0), cos(uT*1.7 + s*47.0), sin(uT*1.3 + s*29.0));
-  p += tip * hv;
+  vM = uMote;
+  if (uMote > 0.5) {
+    p.y = mod(aPos.y + uT*(0.07 + 0.16*s) + 2.8, 5.6) - 2.8;
+    p.x += 0.22*sin(uT*0.4 + s*40.0);
+    p.z += 0.2*cos(uT*0.35 + s*23.0);
+    p += 0.03*uBreeze*flow(p*2.0, uTB);
+    al *= 0.2 + 0.8*(0.5 + 0.5*sin(uT*1.8 + s*60.0));
+  } else {
+    vec3 root = vec3(0.12, -2.5, -0.35);
+    float h = clamp((p.y + 2.6)/4.2, 0.0, 1.0);
+    float e = smoothstep(0.0, 0.5, uGrow - h*0.8 - s*0.2);       // bloom: grows up from the root
+    p = root + (p - root)*e;
+    p += 0.045*uBreeze*flow(p, uTB);
+    p += 0.012*uBreeze*flow(p*3.7 + 4.0, uTB*1.9);
+    p += 0.0035*vec3(sin(uT*2.3 + s*90.0), cos(uT*2.9 + s*70.0), sin(uT*1.7 + s*50.0));
+    vec3 hv = aVec * uHair * (0.7 + 0.5*sin(uT*1.4 + s*40.0));
+    hv += length(aVec) * 0.4 * vec3(sin(uT*2.1 + s*61.0), cos(uT*1.7 + s*47.0), sin(uT*1.3 + s*29.0));
+    p += tip * hv * e;
+  }
+  float sway = smoothstep(-2.5, 1.2, p.y);                       // pointer wind bends the upper flower
+  p.x += uWind*0.2*sway; p.y -= abs(uWind)*0.03*sway;
   vec3 q = uR * p;
   float w = 6.0 - q.z;
-  gl_Position = vec4(q.x*uF/uAsp, (q.y + 0.22)*uF, (-q.z*0.15 - uBias)*w, w);
-  gl_PointSize = uPs * 6.0 / w;
-  vC = vec4(aCol, uAlpha * (1.0 - 0.45*tip));
+  vec2 ndc = vec2(q.x*uF/uAsp, (q.y + 0.22)*uF) / w;
+  vec2 d = vec2((ndc.x - uPtr.x)*uAsp, ndc.y - uPtr.y);          // pointer stirs the points: a swirl plus a drag along the motion keeps the density, so no hole forms
+  float g0 = exp(-dot(d,d)/0.07);                                // soft, wide falloff
+  float g = g0 * uRep;
+  float flex = smoothstep(-1.9, 0.4, p.y) * (0.85 + 0.3*s);       // stems hardly move, blooms and tips do
+  float sa = 0.28*g*flex, cs = cos(sa), sn = sin(sa);
+  vec2 dr = vec2(cs*d.x - sn*d.y, sn*d.x + cs*d.y) - d;           // gentle eddy (area-preserving)
+  dr += normalize(d + 1e-4) * g * flex * 0.022;                   // slight lean away
+  dr += uVel * vec2(uAsp, 1.0) * g0 * flex * 0.12;                // dragged along, then springs back
+  vec2 d2 = vec2((ndc.x - uRip.x)*uAsp, ndc.y - uRip.y);         // click ripple ring
+  float k = (length(d2) - uRip.z*0.85)/0.1;
+  dr += normalize(d2 + 1e-4) * exp(-k*k) * exp(-uRip.z*1.3) * 0.1;
+  ndc += vec2(dr.x/uAsp, dr.y);
+  gl_Position = vec4(ndc*w, (-q.z*0.15 - uBias)*w, w);
+  gl_PointSize = uPs * 6.0 / w * (uMote > 0.5 ? 1.7 : 1.0) * (1.0 + 0.5*g);
+  vec3 col = mix(aCol, hue(aCol, uHue), smoothstep(0.12, 0.35, aCol.r - aCol.g));
+  vC = vec4(min(col*(1.0 + 0.6*g), 1.0), al * (1.0 - 0.45*tip));   // soft glow under the pointer
 }`;
-const FS = `precision mediump float; varying vec4 vC; void main(){ gl_FragColor = vC; }`;
+const FS = `precision mediump float; varying vec4 vC; varying float vM;
+void main(){
+  if (vM > 0.5) { float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard; gl_FragColor = vec4(vC.rgb, vC.a*(1.0 - d*2.0)); }
+  else gl_FragColor = vC;
+}`;
 function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
 const prog = gl.createProgram();
 gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
 gl.linkProgram(prog); gl.useProgram(prog);
 const loc = {}; for (const n of ['aPos', 'aCol', 'aVec', 'aSF']) loc[n] = gl.getAttribLocation(prog, n);
-const U = {}; for (const n of ['uR', 'uT', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uBias', 'uHair']) U[n] = gl.getUniformLocation(prog, n);
+const U = {}; for (const n of ['uR', 'uT', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uBias', 'uHair', 'uMote', 'uBreeze', 'uGrow', 'uHue', 'uRep', 'uWind', 'uPtr', 'uVel', 'uTB', 'uRip']) U[n] = gl.getUniformLocation(prog, n);
 
 function buf(arr) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); return { b, n: arr.length / 11 }; }
-const B = { pts: buf(PTS), hair: buf(HAIR), conn: buf(CONN) };
+const B = { pts: buf(PTS), hair: buf(HAIR), conn: buf(CONN), mote: buf(MOTE) };
 function bind(o) {
   gl.bindBuffer(gl.ARRAY_BUFFER, o.b); const S = 44;
   gl.enableVertexAttribArray(loc.aPos); gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, S, 0);
@@ -306,27 +385,97 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-const mouse = { x: 0, y: 0, tx: 0, ty: 0 };
-addEventListener('pointermove', e => { mouse.tx = e.clientX / W * 2 - 1; mouse.ty = e.clientY / H * 2 - 1; });
+// ---------- interaction state ----------
+const $ = id => document.getElementById(id);
+const mouse = { x: 0, y: 0, tx: 0, ty: 0 }, ptr = { x: 0, y: 0 };
+let yaw = 0, pitch = 0, vy = 0, zoom = 1, zoomT = 1, spin = false, breeze = 1, grow = 0, hue = 0, hueT = 0;
+const pv = { x: 0, y: 0, px: 0, py: 0 }, sp = { x: 0, y: 0, vx: 0, vy: 0 };
+let tB = 0, breezeS = breeze;
+let rep = 0, hover = false, drag = false, wind = 0, rip = { x: 0, y: 0, t0: -99 };
 let paused = false, t = 0, last = performance.now();
-addEventListener('keydown', e => { if (e.key === ' ') { paused = !paused; e.preventDefault(); } });
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) { breeze = 0.35; grow = 1.6; $('br').value = breeze; }
+
+const hint = $('hint');
+let hinted = false;
+const touched = () => { if (!hinted) { hinted = true; hint.classList.add('off'); } };
+setTimeout(touched, 9000);
+
+const ptrs = new Map(); let down = null, pinch = 0;
+const ndcOf = e => [e.clientX / W * 2 - 1, 1 - e.clientY / H * 2];
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) { down = { t: performance.now(), m: 0 }; drag = true; }
+  else { drag = false; down = null; const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+  touched();
+});
+cv.addEventListener('pointermove', e => {
+  mouse.tx = e.clientX / W * 2 - 1; mouse.ty = e.clientY / H * 2 - 1;
+  const n = ndcOf(e); ptr.x = n[0]; ptr.y = n[1]; hover = true;
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size === 1) { yaw += dx * 0.006; pitch = clamp(pitch + dy * 0.004, -0.7, 0.7); vy = dx * 0.3; if (down) down.m += Math.abs(dx) + Math.abs(dy); }
+  else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) zoomT = clamp(zoomT * d / pinch, 0.6, 2.4); pinch = d; }
+});
+const up = e => {
+  if (ptrs.has(e.pointerId)) {
+    if (ptrs.size === 1 && down && down.m < 6 && performance.now() - down.t < 400) { const n = ndcOf(e); rip = { x: n[0], y: n[1], t0: t }; }
+    ptrs.delete(e.pointerId);
+  }
+  drag = ptrs.size === 1; pinch = 0; down = null; if (e.pointerType !== 'mouse') hover = false;
+};
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+cv.addEventListener('pointerleave', () => { hover = false; });
+cv.addEventListener('wheel', e => { zoomT = clamp(zoomT * Math.exp(-e.deltaY * 0.0012), 0.6, 2.4); touched(); e.preventDefault(); }, { passive: false });
+cv.addEventListener('dblclick', () => { yaw = pitch = vy = 0; zoomT = 1; });
+
+const sw = [...document.querySelectorAll('#sw button')];
+function setPal(i) { hueT = +sw[i].dataset.h; sw.forEach((b, j) => b.setAttribute('aria-pressed', j === i)); }
+sw.forEach((b, i) => b.addEventListener('click', () => setPal(i)));
+$('br').addEventListener('input', e => { breeze = +e.target.value; });
+$('spin').addEventListener('click', e => { spin = !spin; e.currentTarget.setAttribute('aria-pressed', spin); });
+$('bloom').addEventListener('click', () => { grow = 0; });
+addEventListener('keydown', e => {
+  if (e.key === ' ') { paused = !paused; e.preventDefault(); }
+  else if (e.key >= '1' && e.key <= '4') setPal(+e.key - 1);
+  else if (e.key === 'r' || e.key === 'R') grow = 0;
+  touched();
+});
 
 function frameLoop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now; if (!paused) t += dt;
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  breezeS += (breeze - breezeS) * Math.min(1, dt * 2.5);   // the slider eases in, no jumps
+  if (!paused) { t += dt; tB += dt * (0.35 + 0.65 * breezeS); grow = Math.min(1.6, grow + dt * 0.6); }
+  const px = mouse.x;
   mouse.x += (mouse.tx - mouse.x) * 0.05; mouse.y += (mouse.ty - mouse.y) * 0.05;
-  const ay = Math.sin(t * 0.23) * 0.10 + mouse.x * 0.28, ax = Math.sin(t * 0.17 + 1) * 0.04 + mouse.y * 0.16;
+  wind += (clamp((mouse.x - px) / Math.max(dt, 0.001) * 0.5, -1.2, 1.2) - wind) * Math.min(1, dt * 4);
+  if (!drag) { yaw += (vy + (spin ? 0.35 : 0)) * dt; vy *= Math.exp(-3 * dt); } else vy *= Math.exp(-12 * dt);
+  hue += (hueT - hue) * 0.06; zoom += (zoomT - zoom) * 0.12;
+  const k8 = Math.min(1, dt * 10), idt = 1 / Math.max(dt, 0.001);
+  pv.x += (clamp((ptr.x - pv.px) * idt * 0.3, -1, 1) - pv.x) * k8;
+  pv.y += (clamp((ptr.y - pv.py) * idt * 0.3, -1, 1) - pv.y) * k8;
+  pv.px = ptr.x; pv.py = ptr.y;
+  rep += ((hover && !drag ? 0.3 + 0.7 * Math.min(1, Math.hypot(pv.x, pv.y) * 1.5) : 0) - rep) * 0.12;
+  // underdamped spring: petals are dragged by the pointer, overshoot a little, then settle
+  sp.vx += (81 * (pv.x - sp.x) - 6.3 * sp.vx) * dt; sp.vy += (81 * (pv.y - sp.y) - 6.3 * sp.vy) * dt;
+  sp.x += sp.vx * dt; sp.y += sp.vy * dt;
+  const ay = yaw + Math.sin(t * 0.23) * 0.10 + mouse.x * 0.17, ax = pitch + Math.sin(t * 0.17 + 1) * 0.04 + mouse.y * 0.10;
   const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
-  // R = Rx * Ry  (column-major)
   const R = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
   const asp = cv.width / cv.height;
-  gl.depthMask(true);   // must be on, or the depth buffer is never cleared
+  gl.depthMask(true);
   gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
   gl.uniformMatrix3fv(U.uR, false, R);
   gl.uniform1f(U.uT, t); gl.uniform1f(U.uAsp, asp);
-  gl.uniform1f(U.uF, Math.min(6 / 2.0, 6 * asp / 1.8));
+  gl.uniform1f(U.uF, Math.min(6 / 2.0, 6 * asp / 1.8) * zoom);
   gl.uniform1f(U.uPs, Math.max(1.6, Math.min(cv.height, cv.width * 1.2) / 900 * 2.5));
   gl.uniform1f(U.uHair, 1.0 + 0.45 * Math.sin(t * 0.55));
+  const gust = 0.88 + 0.12 * Math.sin(tB * 0.47) * Math.sin(tB * 0.19 + 1.3);
+  const gsway = breezeS * 0.16 * (Math.sin(tB * 0.8) + 0.5 * Math.sin(tB * 2.1 + 1));   // slow gusts that lean the whole bouquet
+  gl.uniform1f(U.uBreeze, breezeS * gust); gl.uniform1f(U.uTB, tB); gl.uniform1f(U.uGrow, grow); gl.uniform1f(U.uHue, hue);
+  gl.uniform1f(U.uRep, rep); gl.uniform1f(U.uWind, wind + gsway);
+  gl.uniform2f(U.uPtr, ptr.x, ptr.y); gl.uniform2f(U.uVel, sp.x, sp.y); gl.uniform3f(U.uRip, rip.x, rip.y, t - rip.t0);
+  gl.uniform1f(U.uMote, 0);
 
   gl.disable(gl.BLEND); gl.depthMask(true);
   gl.uniform1f(U.uAlpha, 1); gl.uniform1f(U.uBias, 0);
@@ -337,9 +486,19 @@ function frameLoop(now) {
   bind(B.conn); gl.drawArrays(gl.LINES, 0, B.conn.n);
   gl.uniform1f(U.uAlpha, 0.7); gl.uniform1f(U.uBias, 0.004);
   bind(B.hair); gl.drawArrays(gl.LINES, 0, B.hair.n);
+
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  gl.uniform1f(U.uMote, 1); gl.uniform1f(U.uAlpha, 0.85); gl.uniform1f(U.uBias, 0);
+  bind(B.mote); gl.drawArrays(gl.POINTS, 0, B.mote.n);
   requestAnimationFrame(frameLoop);
 }
 requestAnimationFrame(frameLoop);
+
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) for (let i = 0; i < 9; i++) {   // floating hearts and blossoms
+  const s = document.createElement('span'); s.className = 'fl'; s.textContent = '✿';
+  s.style.cssText = `left:${5 + i * 11}%;font-size:${12 + (i * 7) % 14}px;animation-duration:${9 + (i * 3) % 7}s;animation-delay:${i * 1.3}s;--dx:${(i % 2 ? 1 : -1) * (20 + i * 6)}px`;
+  document.body.appendChild(s);
+}
 </script>
 </body>
 </html>
